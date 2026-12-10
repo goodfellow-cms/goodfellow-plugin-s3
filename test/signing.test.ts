@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { settingsProblems } from "../src/settings.js";
 import {
+  contentTypeOf,
   credentialsFrom,
   isPinnedPlace,
   keysFrom,
@@ -48,16 +50,65 @@ describe("signing", () => {
     expect((put as SignedRequest).url).not.toContain("SECRET");
   });
 
-  it("has each upload say anyone may read it, where the service needs that", async () => {
-    const [put] = await signRequests(
+  it("has each upload say anyone may read it where the service needs that, whatever the settings file says", async () => {
+    const spaces = {
+      ...settings,
+      service: "spaces",
+      location: "nyc3",
+      endpoint: "https://nyc3.digitaloceanspaces.com",
+      region: "us-east-1",
+      publicRead: true,
+    };
+    const pinned = { ...keys, place: { ...keys.place, endpoint: "https://nyc3.digitaloceanspaces.com" } };
+    // An editor can set publicRead in the settings file, which doesn't make R2's files public.
+    const [kept] = await signRequests(
       { action: "upload", files: [{ address: "/media/a.jpg", type: "image/jpeg", size: 1 }] },
       { ...settings, publicRead: true },
       keys,
+    );
+    expect((kept as SignedRequest).headers).toEqual({ "content-type": "image/jpeg" });
+    const [put] = await signRequests(
+      { action: "upload", files: [{ address: "/media/a.jpg", type: "image/jpeg", size: 1 }] },
+      { ...spaces, publicRead: false },
+      pinned,
     );
     expect((put as SignedRequest).headers).toEqual({ "content-type": "image/jpeg", "x-amz-acl": "public-read" });
     expect(new URL((put as SignedRequest).url).searchParams.get("X-Amz-SignedHeaders")).toBe(
       "content-length;content-type;host;x-amz-acl",
     );
+  });
+
+  it("signs for a service whose buckets' names are unique only in a region only where the secret names the region", async () => {
+    const spaces = {
+      ...settings,
+      service: "spaces",
+      location: "nyc3",
+      endpoint: "https://nyc3.digitaloceanspaces.com",
+      region: "us-east-1",
+    };
+    const upload = { action: "upload", files: [{ address: "/media/a.jpg", type: "image/jpeg", size: 1 }] };
+    // A secret written before names only the bucket, which another region can have too.
+    await expect(signRequests(upload, spaces, keys)).rejects.toThrow(/S3_BUCKET/);
+    const ams = { ...spaces, location: "ams3", endpoint: "https://ams3.digitaloceanspaces.com" };
+    const pinned = { ...keys, place: { ...keys.place, endpoint: "https://nyc3.digitaloceanspaces.com" } };
+    // An editor moving the settings to another region's bucket of the same name.
+    await expect(signRequests(upload, ams, pinned)).rejects.toThrow();
+    const [put] = await signRequests(upload, spaces, pinned);
+    expect(new URL((put as SignedRequest).url).host).toBe("nyc3.digitaloceanspaces.com");
+  });
+
+  it("keeps only the media library's kinds, never what every object has", () => {
+    expect(contentTypeOf("/media/a.JPG")).toBe("image/jpeg");
+    for (const address of ["/media/a.constructor", "/media/a.__proto__", "/media/a.toString", "/media/a.html"]) {
+      expect(contentTypeOf(address), address).toBeUndefined();
+    }
+  });
+
+  it("refuses a folder with a . or .. part in the settings", () => {
+    for (const folder of ["./", "../", "site/../", "site/./x/"]) {
+      expect(settingsProblems({ ...settings, folder }), folder).toContain("folder");
+    }
+    expect(settingsProblems({ ...settings, folder: "site.2026/" })).not.toContain("folder");
   });
 
   it("chooses each file's type by its address, whatever the browser says it is, and keeps only the media library's kinds", async () => {

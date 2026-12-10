@@ -127,9 +127,42 @@ describe("the server module", () => {
     });
     const response = await answer(broken, { path: "sign", editor });
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: "not-signed", message: "S3 storage couldn't sign that request." });
+    expect(await response.json()).toEqual({
+      error: "not-signed",
+      message: "S3 storage was asked for something it doesn't sign.",
+    });
     const refused = await answer(ask({ action: "delete-everything" }), { path: "sign", editor });
     expect(await refused.json()).toMatchObject({ message: "S3 storage was asked for something it doesn't sign." });
+  });
+
+  it("reads no more of a request than a sign request could be", async () => {
+    const answer = s3Server({
+      root,
+      env: { S3_ACCESS_KEY_ID: "KEY", S3_SECRET_ACCESS_KEY: "SECRET", S3_BUCKET: "parish-media" },
+    });
+    let pulled = 0;
+    // A body with no length that keeps coming, as a client could send.
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(16 * 1024).fill(32));
+      },
+    });
+    const request = new Request("https://parish.example/api/goodfellow/plugins/goodfellow-plugin-s3/sign", {
+      method: "POST",
+      body: endless,
+      duplex: "half",
+    } as RequestInit);
+    const response = await answer(request, { path: "sign", editor });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ message: "That request is larger than S3 storage signs." });
+    expect(pulled).toBeLessThan(10);
+    const declared = new Request("https://parish.example/api/goodfellow/plugins/goodfellow-plugin-s3/sign", {
+      method: "POST",
+      headers: { "content-length": String(10 * 1024 * 1024) },
+      body: "{}",
+    });
+    expect((await answer(declared, { path: "sign", editor })).status).toBe(400);
   });
 
   it("answers only signed-in editors, and leaves it to the CI without keys", async () => {

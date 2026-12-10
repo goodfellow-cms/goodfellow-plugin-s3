@@ -36,6 +36,12 @@ export interface StorageService {
   publicHelp: string;
   /** Whether each upload has to say anyone may read it (`x-amz-acl: public-read`), for services without bucket-wide settings. */
   publicRead?: boolean;
+  /**
+   * Whether a bucket's name is unique only in its region or cluster, so keys
+   * that reach every region could reach another bucket of the same name in
+   * another: the signer then needs the service's address in `S3_BUCKET`.
+   */
+  regionalNames?: boolean;
   /** How to make keys that can only put and delete files in the bucket. */
   keysHelp: string;
   /** Where its settings let the admin panel upload (CORS). */
@@ -146,6 +152,7 @@ export const SERVICES: readonly StorageService[] = [
     publicHelp:
       "Nothing to do: the plugin makes each file it uploads readable by anyone. The Space's CDN address works too, if you turn it on.",
     publicRead: true,
+    regionalNames: true,
     keysHelp:
       "Under API → Spaces Keys, generate a key with access to this Space alone. Copy its Access Key and Secret Key.",
     corsHelp: `In the Space's Settings, under CORS Configurations, ${CORS}`,
@@ -184,6 +191,7 @@ export const SERVICES: readonly StorageService[] = [
     publicUrl: (bucket, region) => bucketHost(bucket, `${region}.linodeobjects.com`, `${region}.linodeobjects.com`),
     publicHelp: "Nothing to do: the plugin makes each file it uploads readable by anyone.",
     publicRead: true,
+    regionalNames: true,
     keysHelp: "Under Object Storage → Access Keys, create a key limited to this bucket, with Read/Write access.",
     corsHelp: `Linode's buckets allow uploads from any origin unless their CORS settings say otherwise; if they have any, they need to ${CORS}`,
     connect: ["https://*.linodeobjects.com"],

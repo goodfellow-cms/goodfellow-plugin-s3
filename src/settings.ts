@@ -63,7 +63,13 @@ export function settingsProblems(settings: StorageSettings): SettingsProblem[] {
   // S3's own rules for bucket names, which every compatible service follows.
   if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(settings.bucket)) problems.push("bucket");
   if (!/^[a-z0-9-]{1,32}$/.test(settings.region)) problems.push("region");
-  if (settings.folder && !/^([\w.~-]+\/)+$/.test(settings.folder)) problems.push("folder");
+  if (
+    settings.folder &&
+    (!/^([\w.~-]+\/)+$/.test(settings.folder) ||
+      settings.folder.split("/").some((part) => part === "." || part === ".."))
+  ) {
+    problems.push("folder");
+  }
   if (!isPublicAddress(settings.publicUrl)) problems.push("publicUrl");
   return problems;
 }

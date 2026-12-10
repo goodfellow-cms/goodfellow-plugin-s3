@@ -7,7 +7,7 @@
  * and the frame sends files to the bucket at the signed addresses.
  */
 import { isSignedFor, isSignedRequests, StorageError, sendSigned } from "./client.js";
-import { isAnswer, SERVICES, type StorageService, servicesFrom } from "./services.js";
+import { isAnswer, type StorageService, servicesFrom } from "./services.js";
 import {
   isServiceAddress,
   MEDIA_STORAGE_FILE,
@@ -261,18 +261,17 @@ function sameHost(a: string, b: string): boolean {
 }
 
 /**
- * The value of the `S3_BUCKET` secret for settings: the bucket, and its folder
- * after a slash, with the service's address first for a service the plugin
- * doesn't know, which the signer can't work out from the settings. Nothing
- * where that address isn't one the signer takes, since a secret without it
- * would sign nothing.
+ * The value of the `S3_BUCKET` secret for settings: the service's address,
+ * then the bucket, and its folder after a slash, so the signer works only
+ * with that service and region (`https://s3.eu-west-1.amazonaws.com/media`).
+ * Nothing where that address isn't one the signer takes, since a secret with
+ * it would sign nothing; just the bucket where no service is chosen yet.
  */
 export function bucketSecretValue(
   settings: Pick<StorageSettings, "bucket" | "folder"> & { service?: string; endpoint?: string },
 ): string | undefined {
   const place = `${settings.bucket}${settings.folder ? `/${settings.folder}` : ""}`;
-  const known = SERVICES.some((service) => service.id === settings.service);
-  if (known || (!settings.service && !settings.endpoint)) return place;
+  if (!settings.service && !settings.endpoint) return place;
   // As the signer reads it back: an address of its own, with nothing after the host.
   const endpoint = (settings.endpoint ?? "").trim().replace(/\/+$/, "").toLowerCase();
   return isServiceAddress(endpoint) ? `${endpoint}/${place}` : undefined;

@@ -12,6 +12,40 @@ import { MEDIA_STORAGE_FILE, mediaKey, parseSettings, parseStoredMedia, SETTINGS
 import { keysFrom, signInput, signRequests } from "./signing.js";
 import type { PluginServerContext } from "./types.js";
 
+/** The most a sign request's body may be: 100 files' addresses and sizes fit in far less. */
+export const MAX_REQUEST_BYTES = 64 * 1024;
+
+/** The request's body as JSON, read no further than `MAX_REQUEST_BYTES`, so a large one can't fill the server's memory. */
+async function limitedJson(request: Request): Promise<unknown> {
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (declared > MAX_REQUEST_BYTES) throw new SignError("That request is larger than S3 storage signs.");
+  const reader = request.body?.getReader();
+  if (!reader) return undefined;
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_REQUEST_BYTES) {
+      await reader.cancel();
+      throw new SignError("That request is larger than S3 storage signs.");
+    }
+    parts.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    bytes.set(part, at);
+    at += part.byteLength;
+  }
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    throw new SignError("S3 storage was asked for something it doesn't sign.");
+  }
+}
+
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
     status,
@@ -33,7 +67,7 @@ export function s3Server(options: { root?: string; env?: Record<string, string |
     const root = options.root ?? process.cwd();
     const settings = parseSettings(await readFile(join(root, SETTINGS_FILE), "utf8").catch(() => undefined));
     try {
-      const input = signInput(await request.json());
+      const input = signInput(await limitedJson(request));
       // Deleting stored files is for owners: editors can be limited to some of the site, which the server can't
       // see, so it doesn't sign deletes for them.
       if (input.action === "remove" && context.editor.role !== "owner") {

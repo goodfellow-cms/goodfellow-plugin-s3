@@ -362,10 +362,10 @@ describe("choosing where files are kept", () => {
   it("says what the bucket's secret is, and asks the bucket to allow only the frame's requests", () => {
     expect(bucketSecretValue({ bucket: "parish-media", folder: "" })).toBe("parish-media");
     expect(bucketSecretValue({ bucket: "parish-media", folder: "site/" })).toBe("parish-media/site/");
-    // The signer works out a known service's address itself, and takes a site's own service's from the secret.
+    // The service's address first, so the signer works only with that service and region.
     expect(
       bucketSecretValue({ service: "aws", endpoint: "https://s3.eu-west-1.amazonaws.com", bucket: "b1", folder: "" }),
-    ).toBe("b1");
+    ).toBe("https://s3.eu-west-1.amazonaws.com/b1");
     expect(
       bucketSecretValue({ service: "custom:minio", endpoint: "https://minio.example.org", bucket: "b1", folder: "s/" }),
     ).toBe("https://minio.example.org/b1/s/");
@@ -380,7 +380,9 @@ describe("choosing where files are kept", () => {
     // On the screen: nothing until a service is chosen, as where saved settings name one the config no longer adds.
     const aws = SERVICES.find((service) => service.id === "aws");
     expect(shownBucketSecret(undefined, "", "b1", "s")).toEqual({ missing: "service" });
-    expect(shownBucketSecret(aws, "eu-west-1", "b1", "s")).toEqual({ value: "b1/s/" });
+    expect(shownBucketSecret(aws, "eu-west-1", "b1", "s")).toEqual({
+      value: "https://s3.eu-west-1.amazonaws.com/b1/s/",
+    });
     expect(shownBucketSecret(aws, "eu-west-1", " ", "")).toBeUndefined();
     const minio = servicesFrom({
       services: [{ id: "minio", name: "MinIO", endpoint: "https://minio.example.org" }],
