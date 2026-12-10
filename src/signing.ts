@@ -40,6 +40,12 @@ export const MAX_BYTES = 5 * 1024 * 1024 * 1024 - 5 * 1024 * 1024;
 export const SIGNED_SECONDS = 3600;
 /** At most this many files are signed at once. */
 export const MAX_SIGNED = 100;
+/**
+ * The most a request to sign may be, as JSON: the server reads no more, and
+ * the admin module sends a batch no larger, since long addresses (written in
+ * `%` escapes, each three bytes a character) can make 100 files' far larger.
+ */
+export const MAX_SIGN_BYTES = 64 * 1024;
 
 /** What the admin module asks to have signed. */
 export type SignInput =

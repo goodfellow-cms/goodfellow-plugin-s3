@@ -9,11 +9,11 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SignError } from "./errors.js";
 import { MEDIA_STORAGE_FILE, mediaKey, parseSettings, parseStoredMedia, SETTINGS_FILE } from "./settings.js";
-import { keysFrom, signInput, signRequests } from "./signing.js";
+import { keysFrom, MAX_SIGN_BYTES, signInput, signRequests } from "./signing.js";
 import type { PluginServerContext } from "./types.js";
 
-/** The most a sign request's body may be: 100 files' addresses and sizes fit in far less. */
-export const MAX_REQUEST_BYTES = 64 * 1024;
+/** The most a sign request's body may be, which the admin module keeps its batches to. */
+export const MAX_REQUEST_BYTES = MAX_SIGN_BYTES;
 
 /** The request's body as JSON, read no further than `MAX_REQUEST_BYTES`, so a large one can't fill the server's memory. */
 async function limitedJson(request: Request): Promise<unknown> {

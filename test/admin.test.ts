@@ -16,7 +16,7 @@ import plugin, { SERVICES, s3 } from "../src/index.js";
 import { servicesFrom } from "../src/services.js";
 import { isServiceAddress, MEDIA_STORAGE_FILE, SETTINGS_FILE, settingsText } from "../src/settings.js";
 import sign from "../src/sign.js";
-import { MAX_SIGNED } from "../src/signing.js";
+import { MAX_SIGN_BYTES, MAX_SIGNED } from "../src/signing.js";
 import type { PluginAdminApi } from "../src/types.js";
 import { fakeS3 } from "./fake-s3.js";
 
@@ -157,6 +157,32 @@ describe("media storage in the admin panel", () => {
     );
     expect(s3.objects.size).toBe(0);
     expect(tasks.slice(2).map((task) => (task as { addresses: unknown[] }).addresses.length)).toEqual([MAX_SIGNED, 5]);
+  });
+
+  it("keeps each batch to what the server reads, however long the files' addresses are", async () => {
+    const s3 = fakeS3({ keys: { KEY: "SECRET" } });
+    vi.stubGlobal("fetch", s3.fetch);
+    const { api, tasks } = await site(configured);
+    // Names in escapes, as names outside ASCII are kept: 100 of them are far more than the server reads.
+    const files = Array.from({ length: MAX_SIGNED }, (_, index) => ({
+      address: `/media/${"%C3%A9".repeat(150)}-${index}.jpg`,
+      type: "image/jpeg",
+      size: 1,
+      data: new Blob(["x"]),
+    }));
+    await media.upload(files, api);
+    expect(s3.objects.size).toBe(MAX_SIGNED);
+    expect(tasks.length).toBeGreaterThan(1);
+    for (const task of tasks)
+      expect(new TextEncoder().encode(JSON.stringify(task)).byteLength).toBeLessThanOrEqual(MAX_SIGN_BYTES);
+    expect(tasks.flatMap((task) => (task as { files: unknown[] }).files)).toHaveLength(MAX_SIGNED);
+    await media.remove(
+      files.map((file) => file.address),
+      api,
+    );
+    expect(s3.objects.size).toBe(0);
+    for (const task of tasks)
+      expect(new TextEncoder().encode(JSON.stringify(task)).byteLength).toBeLessThanOrEqual(MAX_SIGN_BYTES);
   });
 
   it("says what the site's CI is missing, in words for the editor", async () => {

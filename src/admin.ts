@@ -27,6 +27,7 @@ import {
   CHECK_BODY,
   CHECK_KEY,
   KEY_ID_SECRET,
+  MAX_SIGN_BYTES,
   MAX_SIGNED,
   SECRET_KEY_SECRET,
   type SignedRequest,
@@ -155,10 +156,33 @@ function fromServer(answer: { status: number; body: string }): SignedRequest[] |
   return undefined;
 }
 
-/** Lists in pieces of at most `MAX_SIGNED`, as many as one request to sign may hold. */
-function batches<T>(items: readonly T[]): T[][] {
+/** Room in a request to sign for what isn't its list: its action, the list's name, and brackets. */
+const REQUEST_ROOM = 256;
+
+/**
+ * Lists in pieces one request to sign may hold: at most `MAX_SIGNED` items,
+ * and no more of them, as `entry` gives each in the request, than fit in
+ * `MAX_SIGN_BYTES` as JSON, which is all the server reads. An item too large
+ * on its own goes alone, for the signer to refuse in words.
+ */
+function batches<T>(items: readonly T[], entry: (item: T) => unknown = (item) => item): T[][] {
+  const encoder = new TextEncoder();
+  const room = MAX_SIGN_BYTES - REQUEST_ROOM;
   const pieces: T[][] = [];
-  for (let start = 0; start < items.length; start += MAX_SIGNED) pieces.push(items.slice(start, start + MAX_SIGNED));
+  let piece: T[] = [];
+  let size = 0;
+  for (const item of items) {
+    // Each entry, and the comma before it.
+    const bytes = encoder.encode(JSON.stringify(entry(item))).byteLength + 1;
+    if (piece.length > 0 && (piece.length === MAX_SIGNED || size + bytes > room)) {
+      pieces.push(piece);
+      piece = [];
+      size = 0;
+    }
+    piece.push(item);
+    size += bytes;
+  }
+  if (piece.length > 0) pieces.push(piece);
   return pieces;
 }
 
@@ -187,7 +211,7 @@ export async function uploadFiles(
   const upload = (file: PluginMediaFile, request: SignedRequest | undefined) =>
     checked(request, settings, "PUT", objectKey(settings, file.address), `upload of ${file.address}`);
   // More files than one request to sign holds are signed, and sent, a batch at a time.
-  for (const batch of batches(files)) {
+  for (const batch of batches(files, asked)) {
     const requests = await signed(api, { action: "upload", files: batch.map(asked) });
     const byAddress = new Map(requests.map((request) => [request.address, request]));
     await eachLimited(batch, async (file) => {
