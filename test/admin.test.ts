@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Window } from "happy-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import admin, {
   bucketSecretValue,
@@ -183,6 +184,26 @@ describe("media storage in the admin panel", () => {
     expect(s3.objects.size).toBe(0);
     for (const task of tasks)
       expect(new TextEncoder().encode(JSON.stringify(task)).byteLength).toBeLessThanOrEqual(MAX_SIGN_BYTES);
+  });
+
+  it("shows S3_BUCKET once the region is filled in, after the bucket", async () => {
+    const { api } = await site({});
+    const window = new Window();
+    const root = window.document.createElement("div");
+    window.document.body.append(root);
+    await admin.screens.settings(root as unknown as HTMLElement, api);
+    const change = (id: string, value: string) => {
+      const control = root.querySelector(`#${id}`) as unknown as HTMLInputElement;
+      control.value = value;
+      control.dispatchEvent(new window.Event("change") as unknown as Event);
+    };
+    change("service", "aws");
+    change("bucket", "parish-media");
+    expect(root.textContent).toContain("Fill in the Region field above");
+    change("location", "eu-west-1");
+    expect(root.textContent).not.toContain("Fill in the Region field above");
+    expect(root.querySelector("pre code")?.textContent).toContain("parish-media");
+    await window.happyDOM.close();
   });
 
   it("says what the site's CI is missing, in words for the editor", async () => {

@@ -710,8 +710,10 @@ async function settingsScreen(element: { ownerDocument: unknown }, api: PluginAd
     checkStatus,
   );
 
+  // S3_BUCKET starts with the service's address, which the region or account makes.
   bucket.addEventListener("change", showKeys);
   folder.addEventListener("change", showKeys);
+  location.addEventListener("change", showKeys);
   showService();
   showKeys();
   root.append(heading, intro, where, keys);
