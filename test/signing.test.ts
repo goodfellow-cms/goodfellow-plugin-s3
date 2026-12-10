@@ -88,7 +88,13 @@ describe("signing", () => {
     };
     const upload = { action: "upload", files: [{ address: "/media/a.jpg", type: "image/jpeg", size: 1 }] };
     // A secret written before names only the bucket, which another region can have too.
-    await expect(signRequests(upload, spaces, keys)).rejects.toThrow(/S3_BUCKET/);
+    await expect(signRequests(upload, spaces, keys)).rejects.toThrow(
+      /such as https:\/\/nyc3\.digitaloceanspaces\.com\//,
+    );
+    // The example puts the editors' location in only where it's one the service could have.
+    await expect(signRequests(upload, { ...spaces, location: "evil.example/x" }, keys)).rejects.toThrow(
+      /such as https:\/\/<region>\.digitaloceanspaces\.com\//,
+    );
     const ams = { ...spaces, location: "ams3", endpoint: "https://ams3.digitaloceanspaces.com" };
     const pinned = { ...keys, place: { ...keys.place, endpoint: "https://nyc3.digitaloceanspaces.com" } };
     // An editor moving the settings to another region's bucket of the same name.
@@ -181,7 +187,9 @@ describe("signing", () => {
 
   it("signs only for the bucket and folder the site's secrets name, whatever the settings say", async () => {
     const check = { action: "check" };
-    await expect(signRequests(check, settings, { ...keys, place: undefined })).rejects.toThrow(/add S3_BUCKET/);
+    await expect(signRequests(check, settings, { ...keys, place: undefined })).rejects.toThrow(
+      /add S3_BUCKET to its secrets: the service's address, then the bucket's name/,
+    );
     for (const place of [
       { bucket: "other-bucket", folder: "" },
       { bucket: "parish-media", folder: "elsewhere/" },

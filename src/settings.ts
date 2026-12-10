@@ -39,10 +39,10 @@ export interface StoredMediaFile {
 
 export type SettingsProblem = "endpoint" | "bucket" | "region" | "folder" | "publicUrl";
 
-/** An `https://` origin, or `http://` on this computer for trying out a local service such as MinIO. */
+/** An `https://` origin whose host's every part has a letter or digit at each end, or `http://` on this computer for trying out a local service such as MinIO. */
 export function isServiceAddress(address: string): boolean {
   return (
-    /^https:\/\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?$/i.test(address) ||
+    /^https:\/\/([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]*[a-z0-9])?(:\d{1,5})?$/i.test(address) ||
     /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(address)
   );
 }

@@ -160,9 +160,13 @@ describe("the server module", () => {
     const declared = new Request("https://parish.example/api/goodfellow/plugins/goodfellow-plugin-s3/sign", {
       method: "POST",
       headers: { "content-length": String(10 * 1024 * 1024) },
-      body: "{}",
+      body: JSON.stringify({ action: "check" }),
     });
-    expect((await answer(declared, { path: "sign", editor })).status).toBe(400);
+    const refused = await answer(declared, { path: "sign", editor });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ message: "That request is larger than S3 storage signs." });
+    // Refused from its declared length, before any of it was read.
+    expect(declared.bodyUsed).toBe(false);
   });
 
   it("answers only signed-in editors, and leaves it to the CI without keys", async () => {

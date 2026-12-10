@@ -244,7 +244,7 @@ export async function signRequests(
   }
   if (!place) {
     throw new SignError(
-      `The site doesn't say which bucket its keys are for. A developer needs to add ${BUCKET_SECRET} to its secrets: the bucket's name, with the folder after a slash where the settings have one.`,
+      `The site doesn't say which bucket its keys are for. A developer needs to add ${BUCKET_SECRET} to its secrets: the service's address, then the bucket's name, with the folder after a slash where the settings have one, as the S3 storage screen shows it.`,
     );
   }
   if (!isPinnedPlace(settings, place)) {
@@ -253,9 +253,12 @@ export async function signRequests(
     );
   }
   const known = SERVICES.find((candidate) => candidate.id === settings.service);
+  // serviceAddress() refuses these too, so no caller gets an address the secret didn't pin; this says why.
   if (known?.regionalNames && !place.endpoint) {
+    // The settings' location is the editors', so it's only put in the example where it's one the service could have.
+    const region = isAnswer(known.asks, settings.location) ? settings.location : "<region>";
     throw new SignError(
-      `${known.name} buckets in other regions can have the same name, so the site's ${BUCKET_SECRET} secret needs the service's address before the bucket, as the S3 storage screen shows it, such as ${known.endpoint(settings.location || "nyc3")}/${place.bucket}. A developer needs to change it.`,
+      `${known.name} buckets in other regions can have the same name, so the site's ${BUCKET_SECRET} secret needs the service's address before the bucket, as the S3 storage screen shows it, such as ${known.endpoint(region)}/${place.bucket}. A developer needs to change it.`,
     );
   }
   const service = serviceAddress(settings, place);

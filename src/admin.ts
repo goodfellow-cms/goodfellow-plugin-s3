@@ -280,17 +280,20 @@ export function bucketSecretValue(
 /**
  * What the keys section says about `S3_BUCKET` for what's on the screen: its
  * value, or why there's none yet: no service chosen, as where saved settings
- * name one the site's config no longer adds, or a service at an address the
- * signer can't take. Nothing before a bucket is typed.
+ * name one the site's config no longer adds, no region or account the service
+ * could have, or a service at an address the signer can't take. Nothing before
+ * a bucket is typed.
  */
 export function shownBucketSecret(
   service: StorageService | undefined,
   location: string,
   bucket: string,
   folder: string,
-): { value: string } | { missing: "service" | "address" } | undefined {
+): { value: string } | { missing: "service" | "location" | "address" } | undefined {
   if (!bucket.trim()) return undefined;
   if (!service) return { missing: "service" };
+  // The address is made from the region or account, so none can be shown before it's one the service could have.
+  if (service.asks && !isAnswer(service.asks, location.trim())) return { missing: "location" };
   const typed = folder.trim().replace(/^\/+/, "");
   const value = bucketSecretValue({
     service: service.id,
@@ -597,7 +600,7 @@ async function settingsScreen(element: { ownerDocument: unknown }, api: PluginAd
     keysBody.replaceChildren();
     keysBody.append(
       h("p", {
-        text: `The bucket's keys never go into the admin panel: the site keeps them as ${KEY_ID_SECRET} and ${SECRET_KEY_SECRET}, and signs each upload with them. It also keeps ${BUCKET_SECRET}, the bucket and folder the keys are for (with the service's address first, for a service of the site's own), and signs nothing anywhere else, even if these settings change.`,
+        text: `The bucket's keys never go into the admin panel: the site keeps them as ${KEY_ID_SECRET} and ${SECRET_KEY_SECRET}, and signs each upload with them. It also keeps ${BUCKET_SECRET}: the service's address, then the bucket and folder the keys are for, and signs nothing anywhere else, even if these settings change.`,
       }),
     );
     const shown = shownBucketSecret(service, location.value, bucket.value, folder.value);
@@ -608,6 +611,10 @@ async function settingsScreen(element: { ownerDocument: unknown }, api: PluginAd
       );
     } else if (shown?.missing === "service") {
       keysBody.append(h("p", { text: `Choose the service above to see what ${BUCKET_SECRET} is.` }));
+    } else if (shown?.missing === "location" && service?.asks) {
+      keysBody.append(
+        h("p", { text: `Fill in the ${service.asks.label} field above to see what ${BUCKET_SECRET} is.` }),
+      );
     } else if (shown?.missing === "address") {
       keysBody.append(
         h("p", {

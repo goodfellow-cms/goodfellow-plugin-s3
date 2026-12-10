@@ -14,7 +14,7 @@ import admin, {
 } from "../src/admin.js";
 import plugin, { SERVICES, s3 } from "../src/index.js";
 import { servicesFrom } from "../src/services.js";
-import { MEDIA_STORAGE_FILE, SETTINGS_FILE, settingsText } from "../src/settings.js";
+import { isServiceAddress, MEDIA_STORAGE_FILE, SETTINGS_FILE, settingsText } from "../src/settings.js";
 import sign from "../src/sign.js";
 import { MAX_SIGNED } from "../src/signing.js";
 import type { PluginAdminApi } from "../src/types.js";
@@ -384,6 +384,12 @@ describe("choosing where files are kept", () => {
       value: "https://s3.eu-west-1.amazonaws.com/b1/s/",
     });
     expect(shownBucketSecret(aws, "eu-west-1", " ", "")).toBeUndefined();
+    // No address before the region is one the service could have: "s3..amazonaws.com" would be shown otherwise.
+    expect(shownBucketSecret(aws, "", "b1", "")).toEqual({ missing: "location" });
+    expect(shownBucketSecret(aws, "eu west", "b1", "")).toEqual({ missing: "location" });
+    expect(isServiceAddress("https://s3..amazonaws.com")).toBe(false);
+    expect(isServiceAddress("https://.digitaloceanspaces.com")).toBe(false);
+    expect(isServiceAddress("https://s3.eu-west-1.amazonaws.com")).toBe(true);
     const minio = servicesFrom({
       services: [{ id: "minio", name: "MinIO", endpoint: "https://minio.example.org" }],
     }).at(-1);
