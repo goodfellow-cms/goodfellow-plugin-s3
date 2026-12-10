@@ -39,10 +39,10 @@ export interface StoredMediaFile {
 
 export type SettingsProblem = "endpoint" | "bucket" | "region" | "folder" | "publicUrl";
 
-/** An `https://` origin, or `http://` on this computer for trying out a local service such as MinIO. */
+/** An `https://` origin whose host's every part has a letter or digit at each end, or `http://` on this computer for trying out a local service such as MinIO. */
 export function isServiceAddress(address: string): boolean {
   return (
-    /^https:\/\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?$/i.test(address) ||
+    /^https:\/\/([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]*[a-z0-9])?(:\d{1,5})?$/i.test(address) ||
     /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(address)
   );
 }
@@ -63,7 +63,13 @@ export function settingsProblems(settings: StorageSettings): SettingsProblem[] {
   // S3's own rules for bucket names, which every compatible service follows.
   if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(settings.bucket)) problems.push("bucket");
   if (!/^[a-z0-9-]{1,32}$/.test(settings.region)) problems.push("region");
-  if (settings.folder && !/^([\w.~-]+\/)+$/.test(settings.folder)) problems.push("folder");
+  if (
+    settings.folder &&
+    (!/^([\w.~-]+\/)+$/.test(settings.folder) ||
+      settings.folder.split("/").some((part) => part === "." || part === ".."))
+  ) {
+    problems.push("folder");
+  }
   if (!isPublicAddress(settings.publicUrl)) problems.push("publicUrl");
   return problems;
 }

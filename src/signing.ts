@@ -18,9 +18,12 @@ export const KEY_ID_SECRET = "S3_ACCESS_KEY_ID";
 export const SECRET_KEY_SECRET = "S3_SECRET_ACCESS_KEY";
 /**
  * The bucket the keys may be used for, with the site's folder in it where it
- * has one (`parish-media` or `parish-media/site/`), and, for a service the
- * plugin doesn't know, such as a site's own MinIO server, the service's
- * address before it (`https://minio.example.org/parish-media/site/`).
+ * has one, and the service's address before it
+ * (`https://s3.eu-west-1.amazonaws.com/parish-media/site/`): needed for a
+ * service the plugin doesn't know, such as a site's own MinIO server, and for
+ * one whose buckets' names are only unique in a region (`regionalNames`), and
+ * pinning the region for the rest. A secret written before (`parish-media`)
+ * still works for services whose buckets' names are unique everywhere.
  * Editors can change the settings file, so without it they could point the
  * keys at any bucket the keys reach, and delete what's there; the signer
  * signs only for this one, at the address the service gives it.
@@ -37,6 +40,12 @@ export const MAX_BYTES = 5 * 1024 * 1024 * 1024 - 5 * 1024 * 1024;
 export const SIGNED_SECONDS = 3600;
 /** At most this many files are signed at once. */
 export const MAX_SIGNED = 100;
+/**
+ * The most a request to sign may be, as JSON: the server reads no more, and
+ * the admin module sends a batch no larger, since long addresses (written in
+ * `%` escapes, each three bytes a character) can make 100 files' far larger.
+ */
+export const MAX_SIGN_BYTES = 64 * 1024;
 
 /** What the admin module asks to have signed. */
 export type SignInput =
@@ -101,7 +110,9 @@ export const CONTENT_TYPES: Readonly<Record<string, string>> = {
 export function contentTypeOf(address: string): string | undefined {
   const name = address.slice(address.lastIndexOf("/") + 1);
   const dot = name.lastIndexOf(".");
-  return dot > 0 ? CONTENT_TYPES[name.slice(dot + 1).toLowerCase()] : undefined;
+  const extension = name.slice(dot + 1).toLowerCase();
+  // Only the table's own, never what every object has, such as `constructor`.
+  return dot > 0 && Object.hasOwn(CONTENT_TYPES, extension) ? CONTENT_TYPES[extension] : undefined;
 }
 
 /** The address of the check's file in the bucket, which no media address can be. */
@@ -164,6 +175,8 @@ export function serviceAddress(settings: StorageSettings, place: PinnedPlace): S
   const service = SERVICES.find((candidate) => candidate.id === settings.service);
   if (place.endpoint && !service) return { endpoint: place.endpoint, region: settings.region };
   if (!service || !isAnswer(service.asks, settings.location)) return undefined;
+  // Another region's bucket can have the same name, so the region must come from the secret, not the settings.
+  if (service.regionalNames && !place.endpoint) return undefined;
   const endpoint = service.endpoint(settings.location);
   // A service the plugin knows is at its own address: a secret naming another one is for a different service.
   if (place.endpoint && place.endpoint !== endpoint.toLowerCase()) return undefined;
@@ -237,12 +250,21 @@ export async function signRequests(
   }
   if (!place) {
     throw new SignError(
-      `The site doesn't say which bucket its keys are for. A developer needs to add ${BUCKET_SECRET} to its secrets: the bucket's name, with the folder after a slash where the settings have one.`,
+      `The site doesn't say which bucket its keys are for. A developer needs to add ${BUCKET_SECRET} to its secrets: the service's address, then the bucket's name, with the folder after a slash where the settings have one, as the S3 storage screen shows it.`,
     );
   }
   if (!isPinnedPlace(settings, place)) {
     throw new SignError(
       `The settings keep files somewhere other than the bucket and folder the site's ${BUCKET_SECRET} secret names, so nothing was signed. Change the settings back, or have a developer change the secret.`,
+    );
+  }
+  const known = SERVICES.find((candidate) => candidate.id === settings.service);
+  // serviceAddress() refuses these too, so no caller gets an address the secret didn't pin; this says why.
+  if (known?.regionalNames && !place.endpoint) {
+    // The settings' location is the editors', so it's only put in the example where it's one the service could have.
+    const region = isAnswer(known.asks, settings.location) ? settings.location : "<region>";
+    throw new SignError(
+      `${known.name} buckets in other regions can have the same name, so the site's ${BUCKET_SECRET} secret needs the service's address before the bucket, as the S3 storage screen shows it, such as ${known.endpoint(region)}/${place.bucket}. A developer needs to change it.`,
     );
   }
   const service = serviceAddress(settings, place);
@@ -285,8 +307,9 @@ export async function signRequests(
     );
   }
   // The type's signed too, chosen by the address, so the file is served as what its name says, and on services
-  // without bucket-wide settings, that anyone may read it.
-  const readable: Record<string, string> = settings.publicRead ? { "x-amz-acl": "public-read" } : {};
+  // without bucket-wide settings, that anyone may read it: by the service, never the settings file, which an editor
+  // could change to make files public on a service whose bucket keeps them private.
+  const readable: Record<string, string> = known?.publicRead === true ? { "x-amz-acl": "public-read" } : {};
   return Promise.all(
     asked.files.map(async ({ address, size }) => {
       const key = objectKey(settings, address);

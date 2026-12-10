@@ -7,7 +7,7 @@
  * and the frame sends files to the bucket at the signed addresses.
  */
 import { isSignedFor, isSignedRequests, StorageError, sendSigned } from "./client.js";
-import { isAnswer, SERVICES, type StorageService, servicesFrom } from "./services.js";
+import { isAnswer, type StorageService, servicesFrom } from "./services.js";
 import {
   isServiceAddress,
   MEDIA_STORAGE_FILE,
@@ -27,6 +27,7 @@ import {
   CHECK_BODY,
   CHECK_KEY,
   KEY_ID_SECRET,
+  MAX_SIGN_BYTES,
   MAX_SIGNED,
   SECRET_KEY_SECRET,
   type SignedRequest,
@@ -155,10 +156,33 @@ function fromServer(answer: { status: number; body: string }): SignedRequest[] |
   return undefined;
 }
 
-/** Lists in pieces of at most `MAX_SIGNED`, as many as one request to sign may hold. */
-function batches<T>(items: readonly T[]): T[][] {
+/** Room in a request to sign for what isn't its list: its action, the list's name, and brackets. */
+const REQUEST_ROOM = 256;
+
+/**
+ * Lists in pieces one request to sign may hold: at most `MAX_SIGNED` items,
+ * and no more of them, as `entry` gives each in the request, than fit in
+ * `MAX_SIGN_BYTES` as JSON, which is all the server reads. An item too large
+ * on its own goes alone, for the signer to refuse in words.
+ */
+function batches<T>(items: readonly T[], entry: (item: T) => unknown = (item) => item): T[][] {
+  const encoder = new TextEncoder();
+  const room = MAX_SIGN_BYTES - REQUEST_ROOM;
   const pieces: T[][] = [];
-  for (let start = 0; start < items.length; start += MAX_SIGNED) pieces.push(items.slice(start, start + MAX_SIGNED));
+  let piece: T[] = [];
+  let size = 0;
+  for (const item of items) {
+    // Each entry, and the comma before it.
+    const bytes = encoder.encode(JSON.stringify(entry(item))).byteLength + 1;
+    if (piece.length > 0 && (piece.length === MAX_SIGNED || size + bytes > room)) {
+      pieces.push(piece);
+      piece = [];
+      size = 0;
+    }
+    piece.push(item);
+    size += bytes;
+  }
+  if (piece.length > 0) pieces.push(piece);
   return pieces;
 }
 
@@ -187,7 +211,7 @@ export async function uploadFiles(
   const upload = (file: PluginMediaFile, request: SignedRequest | undefined) =>
     checked(request, settings, "PUT", objectKey(settings, file.address), `upload of ${file.address}`);
   // More files than one request to sign holds are signed, and sent, a batch at a time.
-  for (const batch of batches(files)) {
+  for (const batch of batches(files, asked)) {
     const requests = await signed(api, { action: "upload", files: batch.map(asked) });
     const byAddress = new Map(requests.map((request) => [request.address, request]));
     await eachLimited(batch, async (file) => {
@@ -261,18 +285,17 @@ function sameHost(a: string, b: string): boolean {
 }
 
 /**
- * The value of the `S3_BUCKET` secret for settings: the bucket, and its folder
- * after a slash, with the service's address first for a service the plugin
- * doesn't know, which the signer can't work out from the settings. Nothing
- * where that address isn't one the signer takes, since a secret without it
- * would sign nothing.
+ * The value of the `S3_BUCKET` secret for settings: the service's address,
+ * then the bucket, and its folder after a slash, so the signer works only
+ * with that service and region (`https://s3.eu-west-1.amazonaws.com/media`).
+ * Nothing where that address isn't one the signer takes, since a secret with
+ * it would sign nothing; just the bucket where no service is chosen yet.
  */
 export function bucketSecretValue(
   settings: Pick<StorageSettings, "bucket" | "folder"> & { service?: string; endpoint?: string },
 ): string | undefined {
   const place = `${settings.bucket}${settings.folder ? `/${settings.folder}` : ""}`;
-  const known = SERVICES.some((service) => service.id === settings.service);
-  if (known || (!settings.service && !settings.endpoint)) return place;
+  if (!settings.service && !settings.endpoint) return place;
   // As the signer reads it back: an address of its own, with nothing after the host.
   const endpoint = (settings.endpoint ?? "").trim().replace(/\/+$/, "").toLowerCase();
   return isServiceAddress(endpoint) ? `${endpoint}/${place}` : undefined;
@@ -281,17 +304,20 @@ export function bucketSecretValue(
 /**
  * What the keys section says about `S3_BUCKET` for what's on the screen: its
  * value, or why there's none yet: no service chosen, as where saved settings
- * name one the site's config no longer adds, or a service at an address the
- * signer can't take. Nothing before a bucket is typed.
+ * name one the site's config no longer adds, no region or account the service
+ * could have, or a service at an address the signer can't take. Nothing before
+ * a bucket is typed.
  */
 export function shownBucketSecret(
   service: StorageService | undefined,
   location: string,
   bucket: string,
   folder: string,
-): { value: string } | { missing: "service" | "address" } | undefined {
+): { value: string } | { missing: "service" | "location" | "address" } | undefined {
   if (!bucket.trim()) return undefined;
   if (!service) return { missing: "service" };
+  // The address is made from the region or account, so none can be shown before it's one the service could have.
+  if (service.asks && !isAnswer(service.asks, location.trim())) return { missing: "location" };
   const typed = folder.trim().replace(/^\/+/, "");
   const value = bucketSecretValue({
     service: service.id,
@@ -598,7 +624,7 @@ async function settingsScreen(element: { ownerDocument: unknown }, api: PluginAd
     keysBody.replaceChildren();
     keysBody.append(
       h("p", {
-        text: `The bucket's keys never go into the admin panel: the site keeps them as ${KEY_ID_SECRET} and ${SECRET_KEY_SECRET}, and signs each upload with them. It also keeps ${BUCKET_SECRET}, the bucket and folder the keys are for (with the service's address first, for a service of the site's own), and signs nothing anywhere else, even if these settings change.`,
+        text: `The bucket's keys never go into the admin panel: the site keeps them as ${KEY_ID_SECRET} and ${SECRET_KEY_SECRET}, and signs each upload with them. It also keeps ${BUCKET_SECRET}: the service's address, then the bucket and folder the keys are for, and signs nothing anywhere else, even if these settings change.`,
       }),
     );
     const shown = shownBucketSecret(service, location.value, bucket.value, folder.value);
@@ -609,6 +635,10 @@ async function settingsScreen(element: { ownerDocument: unknown }, api: PluginAd
       );
     } else if (shown?.missing === "service") {
       keysBody.append(h("p", { text: `Choose the service above to see what ${BUCKET_SECRET} is.` }));
+    } else if (shown?.missing === "location" && service?.asks) {
+      keysBody.append(
+        h("p", { text: `Fill in the ${service.asks.label} field above to see what ${BUCKET_SECRET} is.` }),
+      );
     } else if (shown?.missing === "address") {
       keysBody.append(
         h("p", {
@@ -680,8 +710,10 @@ async function settingsScreen(element: { ownerDocument: unknown }, api: PluginAd
     checkStatus,
   );
 
+  // S3_BUCKET starts with the service's address, which the region or account makes.
   bucket.addEventListener("change", showKeys);
   folder.addEventListener("change", showKeys);
+  location.addEventListener("change", showKeys);
   showService();
   showKeys();
   root.append(heading, intro, where, keys);

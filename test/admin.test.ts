@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Window } from "happy-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import admin, {
   bucketSecretValue,
@@ -14,9 +15,9 @@ import admin, {
 } from "../src/admin.js";
 import plugin, { SERVICES, s3 } from "../src/index.js";
 import { servicesFrom } from "../src/services.js";
-import { MEDIA_STORAGE_FILE, SETTINGS_FILE, settingsText } from "../src/settings.js";
+import { isServiceAddress, MEDIA_STORAGE_FILE, SETTINGS_FILE, settingsText } from "../src/settings.js";
 import sign from "../src/sign.js";
-import { MAX_SIGNED } from "../src/signing.js";
+import { MAX_SIGN_BYTES, MAX_SIGNED } from "../src/signing.js";
 import type { PluginAdminApi } from "../src/types.js";
 import { fakeS3 } from "./fake-s3.js";
 
@@ -157,6 +158,52 @@ describe("media storage in the admin panel", () => {
     );
     expect(s3.objects.size).toBe(0);
     expect(tasks.slice(2).map((task) => (task as { addresses: unknown[] }).addresses.length)).toEqual([MAX_SIGNED, 5]);
+  });
+
+  it("keeps each batch to what the server reads, however long the files' addresses are", async () => {
+    const s3 = fakeS3({ keys: { KEY: "SECRET" } });
+    vi.stubGlobal("fetch", s3.fetch);
+    const { api, tasks } = await site(configured);
+    // Names in escapes, as names outside ASCII are kept: 100 of them are far more than the server reads.
+    const files = Array.from({ length: MAX_SIGNED }, (_, index) => ({
+      address: `/media/${"%C3%A9".repeat(150)}-${index}.jpg`,
+      type: "image/jpeg",
+      size: 1,
+      data: new Blob(["x"]),
+    }));
+    await media.upload(files, api);
+    expect(s3.objects.size).toBe(MAX_SIGNED);
+    expect(tasks.length).toBeGreaterThan(1);
+    for (const task of tasks)
+      expect(new TextEncoder().encode(JSON.stringify(task)).byteLength).toBeLessThanOrEqual(MAX_SIGN_BYTES);
+    expect(tasks.flatMap((task) => (task as { files: unknown[] }).files)).toHaveLength(MAX_SIGNED);
+    await media.remove(
+      files.map((file) => file.address),
+      api,
+    );
+    expect(s3.objects.size).toBe(0);
+    for (const task of tasks)
+      expect(new TextEncoder().encode(JSON.stringify(task)).byteLength).toBeLessThanOrEqual(MAX_SIGN_BYTES);
+  });
+
+  it("shows S3_BUCKET once the region is filled in, after the bucket", async () => {
+    const { api } = await site({});
+    const window = new Window();
+    const root = window.document.createElement("div");
+    window.document.body.append(root);
+    await admin.screens.settings(root as unknown as HTMLElement, api);
+    const change = (id: string, value: string) => {
+      const control = root.querySelector(`#${id}`) as unknown as HTMLInputElement;
+      control.value = value;
+      control.dispatchEvent(new window.Event("change") as unknown as Event);
+    };
+    change("service", "aws");
+    change("bucket", "parish-media");
+    expect(root.textContent).toContain("Fill in the Region field above");
+    change("location", "eu-west-1");
+    expect(root.textContent).not.toContain("Fill in the Region field above");
+    expect(root.querySelector("pre code")?.textContent).toContain("parish-media");
+    await window.happyDOM.close();
   });
 
   it("says what the site's CI is missing, in words for the editor", async () => {
@@ -362,10 +409,10 @@ describe("choosing where files are kept", () => {
   it("says what the bucket's secret is, and asks the bucket to allow only the frame's requests", () => {
     expect(bucketSecretValue({ bucket: "parish-media", folder: "" })).toBe("parish-media");
     expect(bucketSecretValue({ bucket: "parish-media", folder: "site/" })).toBe("parish-media/site/");
-    // The signer works out a known service's address itself, and takes a site's own service's from the secret.
+    // The service's address first, so the signer works only with that service and region.
     expect(
       bucketSecretValue({ service: "aws", endpoint: "https://s3.eu-west-1.amazonaws.com", bucket: "b1", folder: "" }),
-    ).toBe("b1");
+    ).toBe("https://s3.eu-west-1.amazonaws.com/b1");
     expect(
       bucketSecretValue({ service: "custom:minio", endpoint: "https://minio.example.org", bucket: "b1", folder: "s/" }),
     ).toBe("https://minio.example.org/b1/s/");
@@ -380,8 +427,16 @@ describe("choosing where files are kept", () => {
     // On the screen: nothing until a service is chosen, as where saved settings name one the config no longer adds.
     const aws = SERVICES.find((service) => service.id === "aws");
     expect(shownBucketSecret(undefined, "", "b1", "s")).toEqual({ missing: "service" });
-    expect(shownBucketSecret(aws, "eu-west-1", "b1", "s")).toEqual({ value: "b1/s/" });
+    expect(shownBucketSecret(aws, "eu-west-1", "b1", "s")).toEqual({
+      value: "https://s3.eu-west-1.amazonaws.com/b1/s/",
+    });
     expect(shownBucketSecret(aws, "eu-west-1", " ", "")).toBeUndefined();
+    // No address before the region is one the service could have: "s3..amazonaws.com" would be shown otherwise.
+    expect(shownBucketSecret(aws, "", "b1", "")).toEqual({ missing: "location" });
+    expect(shownBucketSecret(aws, "eu west", "b1", "")).toEqual({ missing: "location" });
+    expect(isServiceAddress("https://s3..amazonaws.com")).toBe(false);
+    expect(isServiceAddress("https://.digitaloceanspaces.com")).toBe(false);
+    expect(isServiceAddress("https://s3.eu-west-1.amazonaws.com")).toBe(true);
     const minio = servicesFrom({
       services: [{ id: "minio", name: "MinIO", endpoint: "https://minio.example.org" }],
     }).at(-1);
