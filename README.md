@@ -163,13 +163,16 @@ Every change that reaches the published plugin needs a changeset: run `npx chang
 3. [`publish.yml`](.github/workflows/publish.yml) checks and builds the plugin again in a job that can only read the repository, then, from a second job that runs none of the repository's code, stages the file it packed on npm with [provenance](https://docs.npmjs.com/generating-provenance-statements), which the Plugins screen shows owners: which repository and commit it was built from. A staged version isn't published: nobody can install it until a maintainer approves it. The run's page lists the digest of the file it staged.
 4. Approve it from your computer, with npm 11.15 or later (`npm install --global npm@11`), signed in to npm (`npm login`): `npm stage list goodfellow-plugin-s3` lists what's waiting, with each one's id and digest. Compare the digest with the run's, then run `npm stage approve <id>`, which asks for your two-factor code and publishes it. To throw a staged version away instead, run `npm stage reject <id>`.
 
-The workflow signs in to npm with [trusted publishing](https://docs.npmjs.com/trusted-publishers), so the repository holds no npm token, and it may only stage versions, so nothing reaches npm without a maintainer's two-factor authentication. Set it up once, with npm 11.15 or later:
+The workflow signs in to npm with [trusted publishing](https://docs.npmjs.com/trusted-publishers), so the repository holds no npm token, and it may only stage versions, so nothing reaches npm without a maintainer's two-factor authentication. Set it up once:
 
-```sh
-npm trust github goodfellow-plugin-s3 --file publish.yml --repo goodfellow-cms/goodfellow-plugin-s3 --allow-stage-publish --yes
-```
+1. In the repository's **Settings → Environments**, make an environment named `npm`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add only the tag pattern `v*`. The workflow's stage job runs in it, so only a run for a `v` tag can stage a release, which the workflow's own check can't ensure, since a branch can carry a changed copy of the workflow.
+2. With npm 11.15 or later, give the package a trusted publisher that takes only that environment:
 
-Without `--allow-publish`, npm refuses `npm publish` from the workflow. A package has one trusted publisher: if it already has one that may publish, find its id with `npm trust list goodfellow-plugin-s3` and remove it first with `npm trust revoke --id <id> goodfellow-plugin-s3`. npm drops a trusted publisher that hasn't staged anything within 2 days of being added, so add it shortly before a release. Then choose **Require two-factor authentication and disallow tokens** under the package's **Settings → Publishing access**.
+   ```sh
+   npm trust github goodfellow-plugin-s3 --file publish.yml --repo goodfellow-cms/goodfellow-plugin-s3 --environment npm --allow-stage-publish --yes
+   ```
+
+Without `--allow-publish`, npm refuses `npm publish` from the workflow, and without `--environment npm`, it takes `publish.yml` run from any branch or tag, so replace a trusted publisher added without it as below. A package has one trusted publisher: if it already has one that may publish, find its id with `npm trust list goodfellow-plugin-s3` and remove it first with `npm trust revoke --id <id> goodfellow-plugin-s3`. npm drops a trusted publisher that hasn't staged anything within 2 days of being added, so add it shortly before a release. Then choose **Require two-factor authentication and disallow tokens** under the package's **Settings → Publishing access**.
 
 Pushing a `v` tag is what starts a release, so keep that to maintainers, though nothing reaches npm until one approves it: under the repository's **Settings → Rules → Rulesets**, choose **New ruleset → New tag ruleset**, set **Enforcement status** to Active, add the target `v*` under **Target tags**, turn on **Restrict creations**, **Restrict updates** and **Restrict deletions**, and add the **Repository admin** and **Maintain** roles to the **Bypass list**. If a tag's push didn't start the workflow, such as one pushed before it ran on tags, run **Publish** from the **Actions** tab and choose the tag under **Use workflow from**; that works only for tags whose commit has this workflow. The Plugins screen offers a release once it's three days old.
 
