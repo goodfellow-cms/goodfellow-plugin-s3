@@ -109,7 +109,7 @@ describe("the server module", () => {
     }
   });
 
-  it("signs nothing for editors the site's permissions keep from the media library", async () => {
+  it("signs no uploads or deletes for editors the site's permissions keep from the media library, only a try of the bucket", async () => {
     const answer = s3Server({
       root,
       env: { S3_ACCESS_KEY_ID: "KEY", S3_SECRET_ACCESS_KEY: "SECRET", S3_BUCKET: "parish-media" },
@@ -122,6 +122,7 @@ describe("the server module", () => {
       error: "not-allowed",
       message: expect.stringMatching(/media library/),
     });
+    expect((await answer(ask({ action: "check" }), { path: "sign", editor: limited })).status).toBe(200);
     const allowed = { ...editor, limits: { media: true } };
     expect((await answer(ask(upload), { path: "sign", editor: allowed })).status).toBe(200);
     const limitedOwner = { login: "olive", role: "owner" as const, limits: {} };
