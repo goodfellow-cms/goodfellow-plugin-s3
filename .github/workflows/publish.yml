@@ -77,8 +77,9 @@ jobs:
     # Stages the build job's file, running none of the repository's code: no checkout, and no package but npm itself.
     needs: build
     runs-on: ubuntu-latest
-    # npm's trusted publisher takes only runs in this environment, which only `v*` tags may use (see the README), so a
-    # branch's copy of this workflow can't stage a release.
+    # npm's trusted publisher takes only runs in this environment, which only `v*` tags may use, and only maintainers
+    # may push those tags, so a branch's copy of this workflow can't stage a release. Both are settings (see the
+    # README), and the environment has to exist before this first runs, since GitHub otherwise makes it with no limit.
     environment: npm
     permissions:
       actions: read
