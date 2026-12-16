@@ -38,7 +38,8 @@ export function s3(options: S3Options = {}): GoodfellowPlugin {
       connect: [...new Set(services.flatMap((service) => service.connect))],
       files: [SETTINGS_FILE, MEDIA_STORAGE_FILE],
       secrets: [KEY_ID_SECRET, SECRET_KEY_SECRET, BUCKET_SECRET],
-      read: [SETTINGS_FILE],
+      // The task reads which files the bucket keeps, so it can leave replacing them to owners as the server does.
+      read: [SETTINGS_FILE, MEDIA_STORAGE_FILE],
     },
     admin: "goodfellow-plugin-s3/admin",
     screens: [{ id: "settings", title: "S3 storage" }],

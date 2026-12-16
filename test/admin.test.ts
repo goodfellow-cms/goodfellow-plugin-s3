@@ -488,7 +488,7 @@ describe("the plugin", () => {
   it("asks for its settings, its keys in the site's secrets, and a task to sign with them", () => {
     expect(plugin.permissions?.files).toEqual([SETTINGS_FILE, MEDIA_STORAGE_FILE]);
     expect(plugin.permissions?.secrets).toEqual(["S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "S3_BUCKET"]);
-    expect(plugin.permissions?.read).toEqual([SETTINGS_FILE]);
+    expect(plugin.permissions?.read).toEqual([SETTINGS_FILE, MEDIA_STORAGE_FILE]);
     expect(plugin.tasks?.map((task) => [task.id, task.module])).toEqual([["sign", "goodfellow-plugin-s3/sign"]]);
     expect(plugin.server).toBe("goodfellow-plugin-s3/server");
     // R2 takes 5 MiB less than S3 in one upload.

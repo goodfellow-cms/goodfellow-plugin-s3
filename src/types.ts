@@ -26,16 +26,36 @@ export interface GoodfellowPlugin {
   options?: { [key: string]: unknown };
 }
 
+/** The parts of the site's permissions that limit an editor that this plugin reads. */
+export interface PluginEditorLimits {
+  /** Whether the media library, files kept by a plugin included, is theirs to change. */
+  media?: boolean;
+}
+
+/** Who asked, as Goodfellow tells a server module, or a task a full-stack site's server started. */
+export interface PluginEditor {
+  login: string;
+  role: "owner" | "editor";
+  /** What the site's permissions keep them to, where they're limited; older Goodfellow releases don't say. */
+  limits?: PluginEditorLimits;
+}
+
 /** What a task gets besides its input. */
 export interface PluginTaskContext {
   root: string;
   secrets: Record<string, string>;
+  /**
+   * Who asked, where a full-stack site's server started the task. Other
+   * sites' editors start tasks with their own access to the repository, so
+   * it isn't set there, and isn't to be relied on.
+   */
+  editor?: PluginEditor;
 }
 
 /** What a server module is told about a request. */
 export interface PluginServerContext {
   path: string;
-  editor: { login: string; role: "owner" | "editor" } | null;
+  editor: PluginEditor | null;
 }
 
 export interface PluginDescription {
