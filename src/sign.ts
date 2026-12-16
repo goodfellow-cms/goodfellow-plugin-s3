@@ -16,9 +16,10 @@ import type { PluginTaskContext } from "./types.js";
 
 export default async function sign(input: unknown, context: PluginTaskContext): Promise<SignedRequest[]> {
   const settings = parseSettings(await readFile(join(context.root, SETTINGS_FILE), "utf8").catch(() => undefined));
+  const keys = keysFrom(context.secrets);
   if (context.editor) {
-    const problem = await editorProblem(signInput(input), context.editor, context.root);
+    const problem = await editorProblem(signInput(input), context.editor, context.root, keys.place, settings?.folder);
     if (problem) throw new SignError(problem);
   }
-  return signRequests(input, settings, keysFrom(context.secrets));
+  return signRequests(input, settings, keys);
 }

@@ -109,6 +109,24 @@ describe("the server module", () => {
     }
   });
 
+  it("leaves uploads to owners where the settings name a folder inside the secret's", async () => {
+    const deeper = await mkdtemp(join(tmpdir(), "s3-server-folder-"));
+    try {
+      await mkdir(join(deeper, "content"));
+      await writeFile(join(deeper, SETTINGS_FILE), settingsText({ ...settings, folder: "site/sermons/" }));
+      const env = { S3_ACCESS_KEY_ID: "KEY", S3_SECRET_ACCESS_KEY: "SECRET", S3_BUCKET: "parish-media/site/" };
+      const answer = s3Server({ root: deeper, env });
+      const upload = { action: "upload", files: [{ address: "/media/a.jpg", type: "image/jpeg", size: 1 }] };
+      const refused = await answer(ask(upload), { path: "sign", editor });
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ message: expect.stringMatching(/another folder/) });
+      const owner = { login: "olive", role: "owner" as const };
+      expect((await answer(ask(upload), { path: "sign", editor: owner })).status).toBe(200);
+    } finally {
+      await rm(deeper, { recursive: true, force: true });
+    }
+  });
+
   it("signs no uploads or deletes for editors the site's permissions keep from the media library, only a try of the bucket", async () => {
     const answer = s3Server({
       root,

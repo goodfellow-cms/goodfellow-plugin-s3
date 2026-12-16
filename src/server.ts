@@ -73,7 +73,7 @@ export function s3Server(options: { root?: string; env?: Record<string, string |
       // Deletes, and uploads over a file the bucket keeps, are for owners, and nothing is for editors kept from the
       // media library. The list of files kept is the server's own copy of the site's, the one it was built with, so a
       // file added since isn't in it.
-      const problem = await editorProblem(input, context.editor, root);
+      const problem = await editorProblem(input, context.editor, root, keys.place, settings?.folder);
       if (problem) return json(403, { error: "not-allowed", message: problem });
       return json(200, { requests: await signRequests(input, settings, keys) });
     } catch (error) {

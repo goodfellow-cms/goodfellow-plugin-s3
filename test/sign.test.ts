@@ -55,6 +55,27 @@ describe("the sign task", () => {
     await expect(sign(upload("/media/sermon.mp4"), { root, secrets, editor: owner })).resolves.toHaveLength(1);
   });
 
+  it("leaves uploads to owners where the settings name a folder inside the secret's", async () => {
+    const deeper = await mkdtemp(join(tmpdir(), "s3-sign-folder-"));
+    try {
+      await mkdir(join(deeper, "content"));
+      await writeFile(join(deeper, SETTINGS_FILE), settingsText({ ...settings, folder: "site/sermons/" }));
+      const pinned = { ...secrets, S3_BUCKET: "parish-media/site/" };
+      await expect(sign(upload("/media/new.jpg"), { root: deeper, secrets: pinned, editor })).rejects.toThrow(
+        /another folder than the site's S3_BUCKET secret/,
+      );
+      await expect(
+        sign(upload("/media/new.jpg"), { root: deeper, secrets: pinned, editor: owner }),
+      ).resolves.toHaveLength(1);
+      // The secret's own folder, and a secret that names none, as before.
+      const exact = { ...secrets, S3_BUCKET: "parish-media/site/sermons/" };
+      await expect(sign(upload("/media/new.jpg"), { root: deeper, secrets: exact, editor })).resolves.toHaveLength(1);
+      await expect(sign(upload("/media/new.jpg"), { root: deeper, secrets, editor })).resolves.toHaveLength(1);
+    } finally {
+      await rm(deeper, { recursive: true, force: true });
+    }
+  });
+
   it("signs nothing for editors the site's permissions keep from the media library", async () => {
     const limited = { ...editor, limits: {} };
     await expect(sign(upload("/media/new.jpg"), { root, secrets, editor: limited })).rejects.toThrow(
