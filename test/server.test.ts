@@ -109,6 +109,44 @@ describe("the server module", () => {
     }
   });
 
+  it("leaves uploads to owners where the settings name a folder inside the secret's", async () => {
+    const deeper = await mkdtemp(join(tmpdir(), "s3-server-folder-"));
+    try {
+      await mkdir(join(deeper, "content"));
+      await writeFile(join(deeper, SETTINGS_FILE), settingsText({ ...settings, folder: "site/sermons/" }));
+      const env = { S3_ACCESS_KEY_ID: "KEY", S3_SECRET_ACCESS_KEY: "SECRET", S3_BUCKET: "parish-media/site/" };
+      const answer = s3Server({ root: deeper, env });
+      const upload = { action: "upload", files: [{ address: "/media/a.jpg", type: "image/jpeg", size: 1 }] };
+      const refused = await answer(ask(upload), { path: "sign", editor });
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ message: expect.stringMatching(/another folder/) });
+      const owner = { login: "olive", role: "owner" as const };
+      expect((await answer(ask(upload), { path: "sign", editor: owner })).status).toBe(200);
+    } finally {
+      await rm(deeper, { recursive: true, force: true });
+    }
+  });
+
+  it("signs no uploads or deletes for editors the site's permissions keep from the media library, only a try of the bucket", async () => {
+    const answer = s3Server({
+      root,
+      env: { S3_ACCESS_KEY_ID: "KEY", S3_SECRET_ACCESS_KEY: "SECRET", S3_BUCKET: "parish-media" },
+    });
+    const upload = { action: "upload", files: [{ address: "/media/a.jpg", type: "image/jpeg", size: 1 }] };
+    const limited = { ...editor, limits: { media: false } };
+    const refused = await answer(ask(upload), { path: "sign", editor: limited });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({
+      error: "not-allowed",
+      message: expect.stringMatching(/media library/),
+    });
+    expect((await answer(ask({ action: "check" }), { path: "sign", editor: limited })).status).toBe(200);
+    const allowed = { ...editor, limits: { media: true } };
+    expect((await answer(ask(upload), { path: "sign", editor: allowed })).status).toBe(200);
+    const limitedOwner = { login: "olive", role: "owner" as const, limits: {} };
+    expect((await answer(ask(upload), { path: "sign", editor: limitedOwner })).status).toBe(200);
+  });
+
   it("signs nothing without the bucket its keys are for", async () => {
     const answer = s3Server({ root, env: { S3_ACCESS_KEY_ID: "KEY", S3_SECRET_ACCESS_KEY: "SECRET" } });
     const response = await answer(ask({ action: "check" }), { path: "sign", editor });

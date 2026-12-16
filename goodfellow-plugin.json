@@ -22,7 +22,8 @@
       "S3_BUCKET"
     ],
     "read": [
-      "content/s3-storage.json"
+      "content/s3-storage.json",
+      "content/media-storage.json"
     ]
   },
   "admin": true,
