@@ -33,9 +33,9 @@ export async function editorProblem(
   if (input.action === "remove") return "Only the site's owners can delete files kept in S3 storage.";
   if (input.action !== "upload") return undefined;
   // The secret takes any folder inside its own, and editors can change the settings, so a folder inside it could hold
-  // the files kept in the secret's own under other names, where the list below wouldn't find them. A secret written
-  // before it named a folder takes the settings' folder as it is.
-  if (place?.folder && folder !== undefined && folder !== place.folder) {
+  // the files kept in the secret's own under other names, where the list below wouldn't find them. A secret that names
+  // no folder is for files kept in the bucket itself.
+  if (place && folder !== undefined && folder !== place.folder) {
     return `S3 storage's settings name another folder than the site's ${BUCKET_SECRET} secret does, so only the site's owners can upload there. A developer can put that folder in the secret.`;
   }
   // An upload to an address the bucket already has replaces that file, which is deleting it as far as visitors can
