@@ -67,10 +67,16 @@ describe("the sign task", () => {
       await expect(
         sign(upload("/media/new.jpg"), { root: deeper, secrets: pinned, editor: owner }),
       ).resolves.toHaveLength(1);
-      // The secret's own folder, and a secret that names none, as before.
+      // The secret's own folder, as before.
       const exact = { ...secrets, S3_BUCKET: "parish-media/site/sermons/" };
       await expect(sign(upload("/media/new.jpg"), { root: deeper, secrets: exact, editor })).resolves.toHaveLength(1);
-      await expect(sign(upload("/media/new.jpg"), { root: deeper, secrets, editor })).resolves.toHaveLength(1);
+      // A secret that names no folder is for the bucket itself, in either way of writing it.
+      for (const bucket of ["parish-media", "https://s3.eu-west-1.amazonaws.com/parish-media"]) {
+        const whole = { ...secrets, S3_BUCKET: bucket };
+        await expect(sign(upload("/media/new.jpg"), { root: deeper, secrets: whole, editor })).rejects.toThrow(
+          /another folder than the site's S3_BUCKET secret/,
+        );
+      }
     } finally {
       await rm(deeper, { recursive: true, force: true });
     }
