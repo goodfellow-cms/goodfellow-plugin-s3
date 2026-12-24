@@ -19,8 +19,10 @@
 # and it can be run by hand (Actions → Review status → Run workflow), as claude-review.yml does once a review ends.
 # It sets a status only when it changes.
 #
-# A pull request's own events (opened, pushed to, labelled) don't check anything themselves: they ask for a run, which
-# always checks that pull request, so no run a pull request shows among its checks is ever cancelled (see the ask job).
+# A pull request's own events (opened, pushed to, labelled) don't check anything themselves: they ask for a run that
+# checks that pull request, so no run a pull request shows among its checks is ever cancelled (see the ask job). GitHub
+# can drop that run while it waits, for a newer one, which checks the pull request too while they all fit. It starts no
+# run at all for the events of a pull request with merge conflicts, which waits for CodeRabbit's check or the schedule.
 #
 # Every run, whatever started it, checks the open pull requests, one run at a time: a run never reads while another is
 # about to write. A run checks at most MAX_PULL_REQUESTS of them, so it ends well within its ten minutes: those its
@@ -61,7 +63,7 @@ on:
 permissions: {}
 
 jobs:
-  # A pull request's own events only ask for a run, naming the pull request, which the run always checks. A run in the
+  # A pull request's own events only ask for a run, naming the pull request, which that run checks. A run in the
   # group below can be cancelled: while one runs, GitHub keeps only the newest waiting run and cancels the rest, and
   # a pull request's events often come together (Dependabot opens one and labels it twice at once). A cancelled run
   # of a pull request's event stays among its checks, failing, until its next push, which Dependabot's never get.
@@ -81,6 +83,8 @@ jobs:
         # A request GitHub refuses three times leaves the statuses to a later run, such as the schedule's, and
         # never fails the job, whose failure would stay among the pull request's checks as a cancelled run's did.
         continue-on-error: true
+        # Less than the job's, since a job that runs out of time fails, whatever its steps allow.
+        timeout-minutes: 4
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -92,7 +96,7 @@ jobs:
           for try in 1 2 3; do
             gh workflow run review-status.yml --repo "$REPO" --ref "$DEFAULT_BRANCH" \
               -f pull_request="$NUMBER" && exit 0
-            sleep $((try * 10))
+            if [ "$try" -lt 3 ]; then sleep $((try * 10)); fi
           done
           echo "::warning::GitHub didn't start Review status; its schedule checks the statuses later."
           exit 1
