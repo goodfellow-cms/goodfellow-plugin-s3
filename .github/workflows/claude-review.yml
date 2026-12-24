@@ -710,10 +710,11 @@ jobs:
           gh api --method PATCH "repos/$GH_REPO/issues/comments/$COMMENT" -f body="$body" > /dev/null
 
       # The status follows the comment just written; a run started by this job's token is the one kind GitHub allows.
+      # It names the pull request, which that run then always checks.
       - name: Refresh the status
         if: always()
         continue-on-error: true
         timeout-minutes: 2
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: gh workflow run review-status.yml --ref "$DEFAULT_BRANCH"
+        run: gh workflow run review-status.yml --ref "$DEFAULT_BRANCH" -f pull_request="$PR"

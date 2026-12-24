@@ -21,10 +21,12 @@
 #
 # Every run, whatever started it, checks the open pull requests, one run at a time: a run never reads while another is
 # about to write. A run checks at most MAX_PULL_REQUESTS of them, so it ends well within its ten minutes: those its
-# event names (by number, or by head commit for CodeRabbit's check), then the rest in turn, from a starting point that
-# moves every ten minutes to a place drawn from a hash of the time, so no pattern of skipped or failed runs leaves the
-# same ones out each time. So each open pull request is checked in its turn, including one whose waiting run GitHub
-# dropped for a newer one, and one whose thread was resolved without its pull request changing.
+# event names (by number, or by head commit for CodeRabbit's check), then branches here, then forks, for which it
+# always keeps up to a quarter of the places. Where there are more of either than fit, it takes them from a starting
+# point drawn every ten minutes from a hash of the time, so no pattern of skipped or failed runs leaves the same ones
+# out each time. So a later run checks one whose waiting run GitHub dropped for a newer one, and one whose thread was
+# resolved without its pull request changing: the next one while they all fit, and otherwise one its turn falls on,
+# soon but with no set limit.
 #
 # Where open pull requests share a head commit, each status says what the one furthest from passing needs. Any others
 # at a head commit it checks are checked with it, past the limit too.
@@ -43,6 +45,11 @@ on:
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
+    inputs:
+      pull_request:
+        description: The number of a pull request this run always checks, however many are open
+        required: false
+        type: string
 
 permissions: {}
 
@@ -74,12 +81,11 @@ jobs:
           CLAUDE_REVIEWS: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
           # How many open pull requests one run checks, which a run does well within its ten minutes.
           MAX_PULL_REQUESTS: 40
-          # What the event that started the run names, which it always checks: its pull request, or for CodeRabbit's
-          # check, the pull requests GitHub lists for it and its head commit (GitHub lists none from forks). Empty
-          # for other events.
-          EVENT_PULL_REQUESTS: >-
-            ${{ github.event.pull_request.number }}
-            ${{ join(github.event.check_run.pull_requests.*.number, ' ') }}
+          # What the event that started the run names, which it always checks: its pull request, the one
+          # claude-review.yml passes on once a review ends, or for CodeRabbit's check, those at its commit. Not those
+          # GitHub lists for the check, which can be another repository's, whose numbers mean others here. Empty for
+          # other events.
+          EVENT_PULL_REQUEST: ${{ github.event.pull_request.number || inputs.pull_request }}
           EVENT_SHA: ${{ github.event.check_run.head_sha }}
         run: |
           set -euo pipefail
@@ -255,44 +261,42 @@ jobs:
           done <<<"$list"
           total=$(grep -c . <<<"$list" || true)
           max=$MAX_PULL_REQUESTS
-          events=" "
-          for number in ${EVENT_PULL_REQUESTS:-}; do
-            if [[ "$number" =~ ^[0-9]+$ ]]; then events+="$number "; fi
-          done
+          event=""
+          if [[ "${EVENT_PULL_REQUEST:-}" =~ ^[0-9]+$ ]]; then event=$EVENT_PULL_REQUEST; fi
           event_sha=""
           if [[ "${EVENT_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then event_sha=$EVENT_SHA; fi
           # Each pull request as "rank number head": 0 for those the event names, 1 for branches here, 2 for forks.
           ranked=$(for pr in "${listed[@]}"; do
-            jq -r --arg repo "$REPO" --arg events "$events" --arg sha "$event_sha" '
-              "\(if (.number as $n | $events | contains(" \($n) ")) or .head.sha == $sha then 0
+            jq -r --arg repo "$REPO" --arg event "$event" --arg sha "$event_sha" '
+              "\(if (.number | tostring) == $event or .head.sha == $sha then 0
                   elif .head.repo.full_name == $repo then 1 else 2 end) \(.number) \(.head.sha)"' <<<"$pr"
           done | sort -k1,1n -k2,2n)
+          # Each ten minutes, by the clock, has a starting point of its own, from a hash of which ten minutes it is, so
+          # it needs no stored state or count, and no pattern of runs that GitHub skips, or that events take, lands on
+          # the same place each time; runs within the same ten minutes share it.
+          start=$(( 0x$(printf '%s' "$(( $(date +%s) / 600 ))" | sha256sum | cut -c 1-8) ))
+          size() { grep -c . <<<"$1" || true; } # how many pull requests are in a list, a line each
+          take() { # list, how many: that many of them, from this run's starting point, wrapping round
+            # awk reads all its input, so the pipe never closes on a writer (which pipefail would make fail the run).
+            awk -v start="$start" -v room="$2" -v count="$(size "$1")" \
+              'NF { at = (NR - 1 - start % count + count) % count; if (at < room) print }' <<<"$1"
+          }
           named=$(awk '$1 == 0' <<<"$ranked")
-          rest=$(awk '$1 != 0' <<<"$ranked")
-          room=$((max - $(grep -c . <<<"$named" || true)))
+          branches=$(awk '$1 == 1' <<<"$ranked")
+          forks=$(awk '$1 == 2' <<<"$ranked")
+          room=$((max - $(size "$named")))
           if [ "$room" -lt 0 ]; then room=0; fi
-          count=$(grep -c . <<<"$rest" || true)
-          # The rest in turn: a window of what room is left, starting where this run's turn falls, wrapping round.
-          # awk reads all its input, so the pipe never closes on a writer (which pipefail would make fail the run).
-          if [ "$count" -gt 0 ] && [ "$room" -gt 0 ]; then
-            # Each ten minutes, by the clock, starts the window somewhere new, from a hash of which ten minutes it is,
-            # so it needs no stored state or count, and no pattern of runs that GitHub skips, or that events take,
-            # lands on the same window each time; runs within the same ten minutes share a window.
-            slot=$(( $(date +%s) / 600 ))
-            offset=$(( 0x$(printf '%s' "$slot" | sha256sum | cut -c 1-8) % count ))
-            turn=$(awk -v start="$offset" -v room="$room" -v count="$count" \
-              '{ at = (NR - 1 - start + count) % count; if (at < room) print }' <<<"$rest")
-          else
-            turn=""
-          fi
-          checked=$(printf '%s\n%s\n' "$named" "$turn" | awk 'NF { print $3 }' | sort -u)
-          if [ "$total" -gt "$max" ]; then
-            echo "Checking $max of $total open pull requests: those this run's event names, then the rest in turn."
-          fi
+          # Branches here first, however many forks' are open, keeping up to a quarter of the room for forks'.
+          kept=$((room / 4))
+          if [ "$(size "$forks")" -lt "$kept" ]; then kept=$(size "$forks"); fi
+          branches=$(take "$branches" $((room - kept)))
+          forks=$(take "$forks" $((room - $(size "$branches"))))
+          checked=$(printf '%s\n' "$named" "$branches" "$forks" | awk 'NF { print $3 }' | sort -u)
           # Every open pull request at a head this run checks, those past the limit included, so a commit's status
           # always says what the one furthest from passing needs.
-          heads=$(awk -v checked=" $(tr '\n' ' ' <<<"$checked")" 'index(checked, " " $3 " ") { print $3, $2 }' \
-            <<<"$ranked")
+          heads=$(awk -v checked=" $(tr '\n' ' ' <<<"$checked")" \
+            'NF && index(checked, " " $3 " ") { print $3, $2 }' <<<"$ranked")
+          echo "Checking $(size "$heads") of $total open pull requests."
           for sha in $(cut -d ' ' -f 1 <<<"$heads" | sort -u); do
             numbers=$(awk -v sha="$sha" '$1 == sha { print $2 }' <<<"$heads")
             # shellcheck disable=SC2086 # one argument a pull request
