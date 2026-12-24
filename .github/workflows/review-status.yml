@@ -19,26 +19,33 @@
 # and it can be run by hand (Actions → Review status → Run workflow), as claude-review.yml does once a review ends.
 # It sets a status only when it changes.
 #
+# A pull request's own events (opened, pushed to, labelled) don't check anything themselves: they ask for a run, which
+# always checks that pull request, so no run a pull request shows among its checks is ever cancelled (see the ask job).
+#
 # Every run, whatever started it, checks the open pull requests, one run at a time: a run never reads while another is
 # about to write. A run checks at most MAX_PULL_REQUESTS of them, so it ends well within its ten minutes: those its
-# event names (by number, or by head commit for CodeRabbit's check), then branches here, then forks, for which it
-# always keeps up to a quarter of the places. Where there are more of either than fit, it takes them from a starting
-# point drawn every ten minutes from a hash of the time, so no pattern of skipped or failed runs leaves the same ones
-# out each time. So a later run checks one whose waiting run GitHub dropped for a newer one, and one whose thread was
-# resolved without its pull request changing: the next one while they all fit, and otherwise one its turn falls on,
-# soon but with no set limit.
+# event names (by the number the ask job or claude-review.yml passes on, or by head commit for CodeRabbit's check), then
+# branches here, then forks, for which it always keeps up to a quarter of the places. Where there are more of either
+# than fit, it takes them from a starting point drawn every ten minutes from a hash of the time, so no pattern of
+# skipped or failed runs leaves the same ones out each time. So a later run checks one whose waiting run GitHub dropped
+# for a newer one, and one whose thread was resolved without its pull request changing: the next one while they all fit,
+# and otherwise one its turn falls on, soon but with no set limit.
 #
 # Where open pull requests share a head commit, each status says what the one furthest from passing needs. Any others
 # at a head commit it checks are checked with it, past the limit too.
 #
 # It runs none of the pull request's code: it only reads the pull request, its checks, comments, and review threads
-# through GitHub's API and sets the statuses, so it uses pull_request_target, which can set statuses on pull requests
-# from forks too. Like check_run and schedule, that runs the workflow as the default branch has it. Nothing from the
-# event reaches the script but pull request numbers and a commit's hash, each checked for its form.
+# through GitHub's API and sets the statuses, which pull requests from forks get too. Statuses are set by the runs
+# workflow_dispatch, schedule, and check_run start, which run the workflow as the default branch has it. A pull
+# request's own events start only the ask job, with pull_request, never pull_request_target, which GitHub blocks in
+# public repositories by default since December 2, 2026: the ask job checks nothing out and runs none of the pull
+# request's code, and its token can start a run and nothing more. Pull requests from forks get a token that can't, so
+# theirs are skipped, and CodeRabbit's check or the schedule has them checked. Nothing from the event reaches the script
+# but pull request numbers and a commit's hash, each checked for its form.
 name: Review status
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, labeled, unlabeled]
   check_run:
     types: [completed]
@@ -54,9 +61,48 @@ on:
 permissions: {}
 
 jobs:
+  # A pull request's own events only ask for a run, naming the pull request, which the run always checks. A run in the
+  # group below can be cancelled: while one runs, GitHub keeps only the newest waiting run and cancels the rest, and
+  # a pull request's events often come together (Dependabot opens one and labels it twice at once). A cancelled run
+  # of a pull request's event stays among its checks, failing, until its next push, which Dependabot's never get.
+  # This job joins no group, so it's never cancelled; the run it asks for belongs to the default branch, so a
+  # cancelled one is never the pull request's. Dependabot's runs get a read-only token unless the job asks for more, as
+  # this one does; a fork's can't have more, so its runs are skipped rather than left failing.
+  ask:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Ask for the statuses to be checked
+        # A request GitHub refuses three times leaves the statuses to a later run, such as the schedule's, and
+        # never fails the job, whose failure would stay among the pull request's checks as a cancelled run's did.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        # On the default branch, whose copy of this workflow sets every status. A run a job's token asks for starts,
+        # unlike what its other events would.
+        run: |
+          for try in 1 2 3; do
+            gh workflow run review-status.yml --repo "$REPO" --ref "$DEFAULT_BRANCH" \
+              -f pull_request="$NUMBER" && exit 0
+            sleep $((try * 10))
+          done
+          echo "::warning::GitHub didn't start Review status; its schedule checks the statuses later."
+          exit 1
+
   status:
-    # Every check run on the repository starts this workflow; only CodeRabbit's matter.
-    if: github.event_name != 'check_run' || github.event.check_run.app.slug == 'coderabbitai'
+    # Every check run on the repository starts this workflow; only CodeRabbit's matter. A pull request's own events
+    # start the job above instead.
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.event_name != 'check_run' || github.event.check_run.app.slug == 'coderabbitai')
     # On the job, not the workflow: a workflow's group is joined before its jobs' conditions are read, so every other
     # app's check run would join it with a run that does nothing, and could replace a waiting one that would have.
     # A skipped job never joins its group.
@@ -81,11 +127,11 @@ jobs:
           CLAUDE_REVIEWS: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
           # How many open pull requests one run checks, which a run does well within its ten minutes.
           MAX_PULL_REQUESTS: 40
-          # What the event that started the run names, which it always checks: its pull request, the one
-          # claude-review.yml passes on once a review ends, or for CodeRabbit's check, those at its commit. Not those
+          # What the event that started the run names, which it always checks: the pull request the ask job passes
+          # on, or claude-review.yml once a review ends, or for CodeRabbit's check, those at its commit. Not those
           # GitHub lists for the check, which can be another repository's, whose numbers mean others here. Empty for
           # other events.
-          EVENT_PULL_REQUEST: ${{ github.event.pull_request.number || inputs.pull_request }}
+          EVENT_PULL_REQUEST: ${{ inputs.pull_request }}
           EVENT_SHA: ${{ github.event.check_run.head_sha }}
         run: |
           set -euo pipefail
